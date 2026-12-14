@@ -57,6 +57,8 @@ public class HttpContentDecompressor extends HttpContentDecoder {
      * Create a new {@link HttpContentDecompressor} in non-strict mode.
      * @param maxAllocation
      *            Maximum size of the decompression buffer. Must be &gt;= 0. If zero, maximum size is not limited.
+     *            Some compression codecs will output buffers up to 64 KiB in size, even if {@code maxAllocation}
+     *            is configured lower.
      */
     public HttpContentDecompressor(int maxAllocation) {
         this(false, maxAllocation);
@@ -82,6 +84,8 @@ public class HttpContentDecompressor extends HttpContentDecoder {
      *                  more lenient fashion.
      * @param maxAllocation
      *             Maximum size of the decompression buffer. Must be &gt;= 0. If zero, maximum size is not limited.
+     *             Some compression codecs will output buffers up to 64 KiB in size, even if {@code maxAllocation}
+     *             is configured lower.
      */
     public HttpContentDecompressor(boolean strict, int maxAllocation) {
         this.strict = strict;
@@ -102,9 +106,11 @@ public class HttpContentDecompressor extends HttpContentDecoder {
             return new EmbeddedChannel(ctx.channel().id(), ctx.channel().metadata().hasDisconnect(),
                     ctx.channel().config(), ZlibCodecFactory.newZlibDecoder(wrapper, maxAllocation));
         }
+        // The Brotli and Zstd decoders can not bound the size of their output buffers themselves, so the
+        // configured maxAllocation is enforced on the buffers they forward (CVE-2026-42587).
         if (Brotli.isAvailable() && BR.contentEqualsIgnoreCase(contentEncoding)) {
             return new EmbeddedChannel(ctx.channel().id(), ctx.channel().metadata().hasDisconnect(),
-              ctx.channel().config(), new BrotliDecoder());
+              ctx.channel().config(), new BrotliDecoder(), new HttpDecompressionAllocationGuard(maxAllocation));
         }
 
         if (SNAPPY.contentEqualsIgnoreCase(contentEncoding)) {
@@ -114,7 +120,7 @@ public class HttpContentDecompressor extends HttpContentDecoder {
 
         if (Zstd.isAvailable() && ZSTD.contentEqualsIgnoreCase(contentEncoding)) {
             return new EmbeddedChannel(ctx.channel().id(), ctx.channel().metadata().hasDisconnect(),
-                    ctx.channel().config(), new ZstdDecoder());
+                    ctx.channel().config(), new ZstdDecoder(), new HttpDecompressionAllocationGuard(maxAllocation));
         }
 
         // 'identity' or unsupported
